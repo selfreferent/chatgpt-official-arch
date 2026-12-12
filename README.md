@@ -6,6 +6,24 @@ driver. The recipe downloads a versioned Debian package and verifies its SHA-256
 
 ## Install
 
+### Option 1: Pacman repository (`sudo pacman -Syu`)
+
+Add the GitHub Releases repository to `/etc/pacman.conf`:
+
+```ini
+[chatgpt-official-arch]
+SigLevel = Optional TrustAll
+Server = https://github.com/selfreferent/chatgpt-official-arch/releases/download/pacman-repo
+```
+
+Then sync and install:
+
+```sh
+sudo pacman -Syu chatgpt-official-bin
+```
+
+### Option 2: Build locally with `makepkg`
+
 Install `base-devel`, `git`, `python`, and `curl`, then build as a regular user:
 
 ```sh

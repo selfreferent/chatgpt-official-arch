@@ -2,7 +2,7 @@
 # Maintainer: selfreferent
 
 pkgname=chatgpt-official-bin
-pkgver=26.1111.71704
+pkgver=26.1209.22210
 pkgrel=1
 pkgdesc="Official ChatGPT desktop app for Linux, repackaged for Arch/Artix"
 arch=('x86_64')
@@ -80,7 +80,7 @@ sha256sums=(
 noextract=("${_deb}")
 
 sha256sums_x86_64=(
-    '01eef7c77c835f7e1afb92ba1c29178a4c19d6c66573bdd3b86520e2abf806a4'
+    '80ed3f1ca4cc4f3e7cc7d8c47bc3ecf834bce2e66a7dae156710153631c287ba'
 )
 
 # Preserve OpenAI's prebuilt binaries exactly.
