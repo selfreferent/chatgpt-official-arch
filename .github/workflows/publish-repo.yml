@@ -11,6 +11,9 @@ on:
       - upstream-depends.txt
       - upstream-layout.json
       - .github/workflows/publish-repo.yml
+      - keys/**
+      - scripts/**
+      - tests/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container: archlinux:base-devel
@@ -33,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build, validate, and generate pacman repository
+      - name: Build and validate package
         run: |
           chown -R builder:builder "$GITHUB_WORKSPACE"
           runuser -u builder -- python scripts/check-credentials.py absent
@@ -42,37 +46,138 @@ jobs:
           pkg="$(runuser -u builder -- makepkg --packagelist)"
           runuser -u builder -- mkdir -p repo
           cp -- "$pkg" repo/
-          runuser -u builder -- repo-add repo/chatgpt-official-arch.db.tar.gz repo/*.pkg.tar.zst
-          rm -f repo/chatgpt-official-arch.db repo/chatgpt-official-arch.files
-          cp repo/chatgpt-official-arch.db.tar.gz repo/chatgpt-official-arch.db
-          cp repo/chatgpt-official-arch.files.tar.gz repo/chatgpt-official-arch.files
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pacman-repo
-          path: repo/
+          name: unsigned-package
+          path: repo/*.pkg.tar.zst
           retention-days: 1
           if-no-files-found: error
-  publish:
+  install:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [archlinux:base-devel, artixlinux/artixlinux:base-devel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: ${{ matrix.image }}
+    steps:
+      - run: pacman -Syu --noconfirm --needed git vulkan-swrast
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-package
+          path: repo
+      - name: Test the exact package before signing
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(repo/*.pkg.tar.zst)
+          test "${#packages[@]}" -eq 1
+          printf '%s\n' "${packages[0]}" > package.path
+          scripts/install-test.sh package.path
+  sign:
+    needs: install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pacman-signing
+    permissions:
+      contents: read
+    container: archlinux:base-devel
+    steps:
+      - name: Install signing tools
+        run: pacman -Syu --noconfirm --needed gnupg
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-package
+          path: repo
+      - name: Sign validated package and repository
+        shell: bash
+        env:
+          SIGNING_SUBKEY: ${{ secrets.PACMAN_SIGNING_SUBKEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.PACMAN_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export GNUPGHOME="$(mktemp -d)"
+          trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+          primary=DF36F4CFF3F4CD0F750DF4C8CAA3BEB33BD64DBD
+          signer=009B2E18FDCB649821D729746941962DB0C2DE6C
+          test -n "$SIGNING_SUBKEY"
+          test -n "$SIGNING_PASSPHRASE"
+          printf '%s\n' "$SIGNING_SUBKEY" | gpg --batch --import
+          unset SIGNING_SUBKEY
+          gpg --batch --import keys/chatgpt-repository-public.asc
+          gpg --batch --with-colons --list-secret-keys "$primary" | awk -F: '$1=="sec" && $15=="#" {ok=1} END {exit !ok}'
+          sign_file() {
+            printf '%s\n' "$SIGNING_PASSPHRASE" | gpg --batch --no-tty --pinentry-mode loopback --passphrase-fd 0 --local-user "$signer!" --detach-sign -- "$1"
+            gpg --batch --status-fd 1 --verify "$1.sig" "$1" | awk -v f="$signer" '$1=="[GNUPG:]" && $2=="VALIDSIG" && $3==f {ok=1} END {exit !ok}'
+          }
+          shopt -s nullglob
+          packages=(repo/*.pkg.tar.zst)
+          test "${#packages[@]}" -eq 1
+          sign_file "${packages[0]}"
+          repo-add --include-sigs repo/chatgpt-official-arch.db.tar.gz "${packages[0]}"
+          for kind in db files; do
+            archive="repo/chatgpt-official-arch.$kind.tar.gz"
+            sign_file "$archive"
+            rm -f "repo/chatgpt-official-arch.$kind"
+            cp "$archive" "repo/chatgpt-official-arch.$kind"
+            cp "$archive.sig" "repo/chatgpt-official-arch.$kind.sig"
+          done
+          unset SIGNING_PASSPHRASE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-pacman-repo
+          path: repo/
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: pacman-repo
+          name: signed-pacman-repo
           path: repo
       - name: Publish pacman repository release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GH_REPO/commits/master" --jq .sha)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Refusing to publish an outdated revision." >&2
+            exit 1
+          fi
           if ! gh release view pacman-repo >/dev/null 2>&1; then
             gh release create pacman-repo \
               --title "Pacman Repository (x86_64)" \
               --notes "Rolling Arch/Artix pacman repository for chatgpt-official-bin."
           fi
-          for asset in $(gh release view pacman-repo --json assets --jq '.assets[].name' | grep '\.pkg\.tar\.zst$' || true); do
-            gh release delete-asset pacman-repo "$asset" --yes
+          # A retry may resume only from the same signed artifact.
+          assets="$(gh release view pacman-repo --json assets)"
+          missing=()
+          for file in repo/*.pkg.tar.zst repo/*.pkg.tar.zst.sig; do
+            name="$(basename "$file")"
+            remote="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | (.digest // "unknown")' <<< "$assets")"
+            if [[ -z "$remote" ]]; then
+              missing+=("$file")
+            elif [[ "$remote" != "sha256:$(sha256sum "$file" | cut -d' ' -f1)" ]]; then
+              echo "Existing $name differs. Retry the original publish job or increment pkgrel." >&2
+              exit 1
+            fi
           done
-          gh release upload pacman-repo repo/* --clobber
+          if (( ${#missing[@]} )); then
+            gh release upload pacman-repo "${missing[@]}"
+          fi
+          gh release upload pacman-repo repo/chatgpt-official-arch.files* --clobber
+          gh release upload pacman-repo repo/chatgpt-official-arch.db* --clobber

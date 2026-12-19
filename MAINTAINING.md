@@ -17,7 +17,7 @@ scripts/validate.sh --full
 The full path verifies checksums, rebuilds the package, checks archive contents,
 and reports namcap diagnostics. CI installs recipe dependencies before building.
 This is not a runtime smoke test. On a desktop, use `makepkg -s` to install build/runtime dependencies.
-No workflow retains or publishes application binaries.
+Only the signed publication workflow distributes packages through GitHub Releases.
 
 ## Automated updates
 
@@ -63,7 +63,7 @@ push/PR workflows. Required checks therefore run inside the updater before the
 PR is created. Independent push/PR checks remain enabled; manually dispatch full
 validation if required by branch protection or after human edits.
 
-Well-formed dependency drift, changed integration declarations, and unreviewed
+Missing upstream files, well-formed dependency drift, changed integration declarations, and unreviewed
 namcap diagnostics block publication and create or update one review issue marked
 `<!-- chatgpt-upstream-review:v1 -->`. A separate job has `issues: write`;
 validation remains read-only. The fingerprint excludes run IDs and timestamps:
@@ -71,7 +71,7 @@ unchanged findings cause no issue edits or comments. Changed candidates/findings
 update the issue; a fully validated result closes it. Expected review gates are
 successful review-required runs. A reporting failure remains a visible failure.
 
-Checksum mismatches, malformed metadata, unsafe archives, missing required files,
+Checksum mismatches, malformed metadata, unsafe archives, incomplete built packages,
 failed builds, tool crashes, and authentication failures still fail the workflow.
 The prior automation branch remains intact when validation is blocked or fails.
 Resolve the underlying change in a reviewed maintainer change; do not relax an
@@ -189,3 +189,27 @@ Do not invent an application license identifier.
 Before submitting changes, run `git diff --check`, inspect the complete diff,
 and check `git status --short`. Downloaded Debian archives, build trees, pacman
 packages, logs, caches, and state backups must stay untracked.
+
+## Publishing signed releases
+
+The publication workflow builds once and tests that package in fresh Arch
+and Artix containers. Only after both installs pass does the `pacman-signing`
+environment use `PACMAN_SIGNING_SUBKEY` and `PACMAN_SIGNING_PASSPHRASE`.
+Restrict that environment to the protected master branch. Keep the primary
+secret key out of Actions.
+
+If an upload fails, use **Re-run failed jobs** on that run within seven days.
+The publish job reuses the signed artifact, checks the digests of any existing
+package and signature, and uploads missing assets before replacing the databases.
+During database replacement a client might see a signature mismatch. Retry
+after publication finishes. If the artifact expires, the master branch advances,
+or bytes conflict, prepare a new release with an increased `pkgrel` and
+regenerate `.SRCINFO`. Retain previous packages for clients using older databases.
+
+Before signing subkey expiry, issue a replacement under the same primary key.
+Update the checked-in public certificate, workflow signer fingerprint and
+environment secrets together. Have users import the updated certificate with
+`sudo pacman-key --add keys/chatgpt-repository-public.asc` before switching.
+On suspected key compromise, suspend publication, revoke the affected key,
+and distribute the revocation and replacement certificate independently.
+A new primary key requires fresh fingerprint verification and local signing.

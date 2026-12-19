@@ -8,11 +8,27 @@ driver. The recipe downloads a versioned Debian package and verifies its SHA-256
 
 ### Option 1: Pacman repository (`sudo pacman -Syu`)
 
-Add the GitHub Releases repository to `/etc/pacman.conf`:
+From a checkout, inspect the signing certificate before granting it trust.
+
+```sh
+gpg --show-keys --fingerprint keys/chatgpt-repository-public.asc
+```
+
+Confirm the primary fingerprint `DF36F4CFF3F4CD0F750DF4C8CAA3BEB33BD64DBD`
+with the maintainer through an independent channel. Only continue if it matches.
+Pacman's keyring is system-wide, so trust extends beyond this repository.
+
+```sh
+sudo pacman-key --add keys/chatgpt-repository-public.asc
+sudo pacman-key --lsign-key DF36F4CFF3F4CD0F750DF4C8CAA3BEB33BD64DBD
+```
+
+Add this entry once at the end of `/etc/pacman.conf`. If the repository is
+already configured, update its signature policy in place.
 
 ```ini
 [chatgpt-official-arch]
-SigLevel = Optional TrustAll
+SigLevel = Required TrustedOnly
 Server = https://github.com/selfreferent/chatgpt-official-arch/releases/download/pacman-repo
 ```
 
