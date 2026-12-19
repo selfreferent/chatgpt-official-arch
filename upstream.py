@@ -283,8 +283,12 @@ def read_member(archive, member):
 def payload_checks(archive, members, layout, package=False):
     findings = []
     prefix = 'usr/lib/chatgpt/'
-    for path in layout['required_app_files']:
-        name = prefix + path
+    required = [prefix + path for path in layout['required_app_files']]
+    if not package:
+        missing = sorted(set(required + list(layout['external'])) - members.keys())
+        if missing:
+            raise ReviewRequired([{'kind':'missing_upstream_files', 'paths':missing}])
+    for name in required:
         require(name in members and members[name].isfile(), f'missing application file: {name}')
     for name in (prefix+'ChatGPT', prefix+'codex-launcher'):
         require(members[name].mode & 0o111, f'non-executable launcher: {name}')

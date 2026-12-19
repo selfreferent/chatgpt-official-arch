@@ -175,7 +175,14 @@ class ArchiveTests(unittest.TestCase):
         layout=json.loads((ROOT/'upstream-layout.json').read_text())
         with self.archive([('usr/lib/chatgpt/ChatGPT',tarfile.REGTYPE,'',0o755,0)]) as tar:
             members=u.inspect_tar(tar)
-            with self.assertRaisesRegex(u.Invalid,'missing application'): u.payload_checks(tar,members,layout)
+            with self.assertRaises(u.ReviewRequired) as review:
+                u.payload_checks(tar,members,layout)
+            finding, = review.exception.findings
+            self.assertEqual(finding['kind'], 'missing_upstream_files')
+            self.assertIn('usr/lib/chatgpt/codex-launcher', finding['paths'])
+            self.assertIn('usr/share/applications/chatgpt.desktop', finding['paths'])
+            with self.assertRaisesRegex(u.Invalid,'missing application'):
+                u.payload_checks(tar,members,layout,package=True)
     def payload(self,desktop_override=None,extra=None,package=False):
         layout=json.loads((ROOT/'upstream-layout.json').read_text())
         stream=io.BytesIO()
@@ -280,6 +287,14 @@ class NamcapPolicyTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()) as diagnostics:
                 self.assertEqual(self.lint.check([log]),1)
             self.assertIn('unparseable namcap output',diagnostics.getvalue())
+    def test_reviewed_hardening_is_scoped_to_finding_and_file(self):
+        policy=json.loads((ROOT/'tests/fixtures/namcap-reviewed.json').read_text())
+        approved=set(policy['diagnostics'])
+        node='usr/lib/chatgpt/resources/node'
+        self.assertTrue(self.lint.reviewed('W: elffile-nopie '+node,approved))
+        self.assertFalse(self.lint.reviewed('W: elffile-nopie '+node+'-other',approved))
+        self.assertFalse(self.lint.reviewed('W: elffile-without-relro '+node,approved))
+        self.assertFalse(self.lint.reviewed('E: elffile-nopie '+node,approved))
     def test_argument_lists_normalized_without_broadening(self):
         self.assertEqual(self.lint.canonical("rule ['b', 'a']"),"rule ['a', 'b']")
         self.assertNotEqual(self.lint.canonical("rule ['b', 'a', 'new']"),"rule ['a', 'b']")

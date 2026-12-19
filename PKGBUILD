@@ -2,7 +2,7 @@
 # Maintainer: selfreferent
 
 pkgname=chatgpt-official-bin
-pkgver=26.1209.22210
+pkgver=26.1215.41732
 pkgrel=1
 pkgdesc="Official ChatGPT desktop app for Linux, repackaged for Arch/Artix"
 arch=('x86_64')
@@ -58,6 +58,7 @@ makedepends=('python' 'curl')
 optdepends=(
     'git: Codex Git/repository workflows'
     'python: bundled optional helper scripts'
+    'python-pillow: image processing for bundled skill helpers'
 )
 
 _deb="chatgpt_${pkgver}_amd64.deb"
@@ -73,14 +74,14 @@ source=(
     'upstream-layout.json'
 )
 sha256sums=(
-    '660cf11a067eee1e706bd25c2ea1e84ab090b92de5b30c53db4e0372792f318d'
+    '1e48d9ec5434cf63e0512fa032e003b8de5a2da743a653de343e9aff94a658b9'
     'ed54de42f676120eed6b52fdc0d5aaccdb03fcdf2d26a93dacbf8ff8e956104f'
     '92362e44c8b3bcbfeff1849796965348e7990871add4d56f5e2916c082bbb2bf'
 )
 noextract=("${_deb}")
 
 sha256sums_x86_64=(
-    '80ed3f1ca4cc4f3e7cc7d8c47bc3ecf834bce2e66a7dae156710153631c287ba'
+    '35f490c7ccc48228f34078d1f226149cd768b306c2015d8e0538b11101041ba1'
 )
 
 # Preserve OpenAI's prebuilt binaries exactly.
